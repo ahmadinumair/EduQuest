@@ -1,0 +1,6 @@
+{
+  "name": "EduQuest: The Knowledge Island",
+  "description": "Game petualangan edukasi 3D multiplayer berbahasa Indonesia untuk menjelajahi Knowledge Island, menyelesaikan misi sains, matematika, bahasa, dan sejarah.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
