@@ -6,13 +6,14 @@ import type {
   RemotePlayerState,
   RoomStateSnapshot,
 } from '../types/game';
+import { CloudRelaySession } from './cloudRelay';
 
 interface UseMultiplayerOptions {
   onCoopReward: (kpBonus: number, xpBonus: number) => void;
   onToast: (msg: string) => void;
 }
 
-type TransportMode = 'ws' | 'http';
+type TransportMode = 'ws' | 'http' | 'relay';
 
 interface PlayerProfilePayload {
   name: string;
@@ -29,6 +30,7 @@ interface PlayerProfilePayload {
 export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions) {
   const wsRef = useRef<WebSocket | null>(null);
   const wsPingRef = useRef<number | null>(null);
+  const relayRef = useRef<CloudRelaySession | null>(null);
   const transportRef = useRef<TransportMode>('ws');
   const [transportMode, setTransportMode] = useState<TransportMode>('ws');
 
@@ -152,11 +154,42 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
     }
   }, []);
 
+  // Detect static hosting (e.g. Vercel / Netlify) early so multiplayer uses Cloud Relay immediately
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 2500);
+    fetch('/api/health', { cache: 'no-store', signal: controller.signal })
+      .then(async (res) => {
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || !ct.includes('application/json')) return false;
+        const body = (await res.json()) as { status?: string };
+        return body?.status === 'ok';
+      })
+      .catch(() => false)
+      .then((hasBackend) => {
+        if (cancelled) return;
+        if (!hasBackend && !roomCodeRef.current) {
+          transportRef.current = 'relay';
+          setTransportMode('relay');
+        }
+      })
+      .finally(() => {
+        window.clearTimeout(timer);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, []);
+
   const httpPost = useCallback(
     async (
       url: string,
       body: Record<string, unknown>,
-      timeoutMs = 8000
+      timeoutMs = 7000
     ): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | null }> => {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -183,6 +216,50 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
     []
   );
 
+  const executeRelayJoinOrCreate = useCallback(
+    async (mode: 'create' | 'join', profile: PlayerProfilePayload, code?: string) => {
+      setConnecting(true);
+      setErrorMsg(null);
+      transportRef.current = 'relay';
+      setTransportMode('relay');
+
+      if (relayRef.current) {
+        relayRef.current.close();
+        relayRef.current = null;
+      }
+
+      const session = new CloudRelaySession({
+        onEvent: (ev) => handleServerEvent(ev),
+        onDisconnect: () => {
+          if (!manualLeaveRef.current && roomCodeRef.current) {
+            setConnected(false);
+            setErrorMsg('Koneksi relay terganggu. Periksa koneksi internetmu.');
+          }
+        },
+      });
+      relayRef.current = session;
+
+      try {
+        if (mode === 'create') {
+          await session.createRoom(profile);
+        } else {
+          await session.joinRoom(code || '', profile);
+        }
+        setConnecting(false);
+      } catch (err) {
+        session.close();
+        if (relayRef.current === session) relayRef.current = null;
+        setConnecting(false);
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Tidak dapat terhubung ke jaringan multipemain. Periksa koneksi internetmu.';
+        setErrorMsg(msg);
+      }
+    },
+    [handleServerEvent]
+  );
+
   const switchToHttpFallback = useCallback(() => {
     stopWsPing();
     if (wsRef.current) {
@@ -197,16 +274,14 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
         // ignore close errors
       }
     }
-    transportRef.current = 'http';
-    setTransportMode('http');
+    if (transportRef.current === 'ws') {
+      transportRef.current = 'http';
+      setTransportMode('http');
+    }
   }, [stopWsPing]);
 
   const executeHttpJoinOrCreate = useCallback(
-    async (
-      mode: 'create' | 'join',
-      profile: PlayerProfilePayload,
-      code?: string
-    ) => {
+    async (mode: 'create' | 'join', profile: PlayerProfilePayload, code?: string) => {
       setConnecting(true);
       const endpoint = mode === 'create' ? '/api/mp/create' : '/api/mp/join';
       const payload =
@@ -215,9 +290,9 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
           : { code: (code || '').trim().toUpperCase(), ...profile };
 
       const res = await httpPost(endpoint, payload);
-      setConnecting(false);
 
       if (res.ok && res.data?.ok) {
+        setConnecting(false);
         transportRef.current = 'http';
         setTransportMode('http');
         handleServerEvent({
@@ -230,25 +305,24 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
       }
 
       if (res.data?.error) {
+        setConnecting(false);
         setErrorMsg(String(res.data.error));
         return;
       }
 
-      setErrorMsg(
-        'Server multipemain tidak dapat dijangkau. Periksa koneksi internet atau pastikan server aktif.'
-      );
+      // No Express backend available (e.g. Vercel static deploy) -> use Cloud Relay
+      await executeRelayJoinOrCreate(mode, profile, code);
     },
-    [handleServerEvent, httpPost]
+    [executeRelayJoinOrCreate, handleServerEvent, httpPost]
   );
 
   const connectWs = useCallback((): Promise<WebSocket | null> => {
-    if (transportRef.current === 'http') return Promise.resolve(null);
+    if (transportRef.current !== 'ws') return Promise.resolve(null);
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       return Promise.resolve(wsRef.current);
     }
 
-    // Close any stale connecting socket before trying cleanly
     if (wsRef.current) {
       try {
         wsRef.current.onclose = null;
@@ -279,7 +353,7 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
         settled = true;
         switchToHttpFallback();
         resolve(null);
-      }, 2400);
+      }, 2200);
 
       ws.onopen = () => {
         if (settled) {
@@ -329,7 +403,6 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
           resolve(null);
           return;
         }
-        // If WS dropped mid-room unexpectedly, seamlessly hand off to HTTP polling
         if (!manualLeaveRef.current && roomCodeRef.current && playerIdRef.current && tokenRef.current) {
           transportRef.current = 'http';
           setTransportMode('http');
@@ -343,7 +416,13 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
 
   // HTTP fallback polling loop while inside a room and using HTTP transport
   useEffect(() => {
-    if (transportMode !== 'http' || !roomState || !roomCodeRef.current || !playerIdRef.current || !tokenRef.current) {
+    if (
+      transportMode !== 'http' ||
+      !roomState ||
+      !roomCodeRef.current ||
+      !playerIdRef.current ||
+      !tokenRef.current
+    ) {
       return;
     }
 
@@ -411,7 +490,10 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
   // Clean up on page unload / unmount
   useEffect(() => {
     const handleUnload = () => {
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      if (relayRef.current) {
+        relayRef.current.leaveRoom();
+        relayRef.current = null;
+      } else if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         try {
           wsRef.current.send(JSON.stringify({ type: 'room:leave' }));
         } catch {
@@ -451,6 +533,11 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
 
   const dispatchAction = useCallback(
     async (payload: Record<string, unknown>) => {
+      if (transportRef.current === 'relay') {
+        relayRef.current?.sendAction(payload);
+        return;
+      }
+
       if (transportRef.current === 'ws' && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify(payload));
         return;
@@ -478,6 +565,11 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
       setErrorMsg(null);
       setConnecting(true);
 
+      if (transportRef.current === 'relay') {
+        await executeRelayJoinOrCreate('create', profile);
+        return;
+      }
+
       if (transportRef.current === 'http') {
         await executeHttpJoinOrCreate('create', profile);
         return;
@@ -491,7 +583,7 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
 
       await executeHttpJoinOrCreate('create', profile);
     },
-    [connectWs, executeHttpJoinOrCreate]
+    [connectWs, executeHttpJoinOrCreate, executeRelayJoinOrCreate]
   );
 
   const joinRoom = useCallback(
@@ -501,6 +593,11 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
       setConnecting(true);
 
       const cleanCode = code.trim().toUpperCase();
+      if (transportRef.current === 'relay') {
+        await executeRelayJoinOrCreate('join', profile, cleanCode);
+        return;
+      }
+
       if (transportRef.current === 'http') {
         await executeHttpJoinOrCreate('join', profile, cleanCode);
         return;
@@ -514,12 +611,17 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
 
       await executeHttpJoinOrCreate('join', profile, cleanCode);
     },
-    [connectWs, executeHttpJoinOrCreate]
+    [connectWs, executeHttpJoinOrCreate, executeRelayJoinOrCreate]
   );
 
   const leaveRoom = useCallback(() => {
     manualLeaveRef.current = true;
-    void dispatchAction({ type: 'room:leave' });
+    if (transportRef.current === 'relay') {
+      relayRef.current?.leaveRoom();
+      relayRef.current = null;
+    } else {
+      void dispatchAction({ type: 'room:leave' });
+    }
     roomCodeRef.current = null;
     playerIdRef.current = null;
     tokenRef.current = null;
@@ -539,6 +641,13 @@ export function useMultiplayer({ onCoopReward, onToast }: UseMultiplayerOptions)
       onCoopPlate: 1 | 2 | null;
     }) => {
       if (!roomCodeRef.current) return;
+      if (transportRef.current === 'relay') {
+        const now = performance.now();
+        if (now - lastMoveSentRef.current < 90) return;
+        lastMoveSentRef.current = now;
+        relayRef.current?.sendAction({ type: 'player:move', ...payload });
+        return;
+      }
       if (transportRef.current === 'http') {
         pendingMoveRef.current = payload;
         return;
