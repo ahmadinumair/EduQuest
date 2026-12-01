@@ -411,6 +411,7 @@ export default function App() {
         <StartOverlay
           initialName={progress.name}
           hasSavedProgress={initial.hasSaved}
+          connecting={mp.connecting}
           onStartSolo={handleStartSolo}
           onCreateRoom={handleCreateRoomFromStart}
           onJoinRoom={handleJoinRoomFromStart}
@@ -532,6 +533,7 @@ export default function App() {
           playerId={mp.playerId}
           playerName={progress.name}
           onChangeName={handleChangeName}
+          connecting={mp.connecting}
           roomState={mp.roomState}
           errorMsg={mp.errorMsg}
           quizFeedback={mp.quizFeedback}

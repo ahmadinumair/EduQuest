@@ -5,6 +5,7 @@ import { soundEngine } from '../game/audio';
 interface StartOverlayProps {
   initialName: string;
   hasSavedProgress: boolean;
+  connecting?: boolean;
   onStartSolo: (name: string) => void;
   onCreateRoom: (name: string) => void;
   onJoinRoom: (name: string, code: string) => void;
@@ -14,6 +15,7 @@ interface StartOverlayProps {
 export const StartOverlay: React.FC<StartOverlayProps> = ({
   initialName,
   hasSavedProgress,
+  connecting = false,
   onStartSolo,
   onCreateRoom,
   onJoinRoom,
@@ -98,14 +100,15 @@ export const StartOverlay: React.FC<StartOverlayProps> = ({
             ) : (
               <div className="space-y-3">
                 <button
+                  disabled={connecting}
                   onClick={() => {
                     soundEngine.playClick();
                     onCreateRoom(safeName);
                   }}
-                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-4 py-2.5 text-sm transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-semibold px-4 py-2.5 text-sm transition-colors cursor-pointer"
                 >
                   <Sparkles className="h-4 w-4" />
-                  <span>Buat Ruang Baru (Jadi Tuan Rumah)</span>
+                  <span>{connecting ? 'Menghubungkan...' : 'Buat Ruang Baru (Jadi Tuan Rumah)'}</span>
                 </button>
 
                 <div className="border-t border-slate-800 pt-3">
@@ -119,7 +122,7 @@ export const StartOverlay: React.FC<StartOverlayProps> = ({
                       value={roomCode}
                       onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && roomCode.trim()) {
+                        if (e.key === 'Enter' && roomCode.trim() && !connecting) {
                           soundEngine.playClick();
                           onJoinRoom(safeName, roomCode.trim());
                         }
@@ -128,13 +131,14 @@ export const StartOverlay: React.FC<StartOverlayProps> = ({
                       className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm font-mono-num uppercase text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
                     />
                     <button
+                      disabled={connecting}
                       onClick={() => {
                         soundEngine.playClick();
                         if (roomCode.trim()) onJoinRoom(safeName, roomCode.trim());
                       }}
-                      className="rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-2 text-sm transition-colors cursor-pointer"
+                      className="rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-semibold px-4 py-2 text-sm transition-colors cursor-pointer"
                     >
-                      Gabung
+                      {connecting ? '...' : 'Gabung'}
                     </button>
                   </div>
                 </div>

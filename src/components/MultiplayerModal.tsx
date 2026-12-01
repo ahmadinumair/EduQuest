@@ -8,6 +8,7 @@ interface MultiplayerModalProps {
   playerId: string | null;
   playerName: string;
   onChangeName: (name: string) => void;
+  connecting?: boolean;
   roomState: RoomStateSnapshot | null;
   errorMsg: string | null;
   quizFeedback: { correct: boolean; explanation: string } | null;
@@ -34,6 +35,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   playerId,
   playerName,
   onChangeName,
+  connecting = false,
   roomState,
   errorMsg,
   quizFeedback,
@@ -173,13 +175,14 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 Buat ruang belajar baru dan bagikan kode 6 huruf kepada temanmu (maksimal 8 pemain per ruangan).
               </p>
               <button
+                disabled={connecting}
                 onClick={() => {
                   soundEngine.playClick();
                   onCreateRoom();
                 }}
-                className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 px-4 py-2.5 text-sm font-bold text-slate-950 cursor-pointer"
+                className="w-full rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 px-4 py-2.5 text-sm font-bold text-slate-950 cursor-pointer"
               >
-                Buat Ruang Permainan
+                {connecting ? 'Menghubungkan...' : 'Buat Ruang Permainan'}
               </button>
             </div>
 
@@ -195,7 +198,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && joinCode.trim()) {
+                    if (e.key === 'Enter' && joinCode.trim() && !connecting) {
                       soundEngine.playClick();
                       onJoinRoom(joinCode.trim());
                     }
@@ -204,13 +207,14 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-mono-num uppercase text-white focus:border-sky-400 focus:outline-none"
                 />
                 <button
+                  disabled={connecting}
                   onClick={() => {
                     soundEngine.playClick();
                     if (joinCode.trim()) onJoinRoom(joinCode.trim());
                   }}
-                  className="rounded-xl bg-sky-500 hover:bg-sky-400 px-4 py-2 text-sm font-bold text-slate-950 cursor-pointer"
+                  className="rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-60 px-4 py-2 text-sm font-bold text-slate-950 cursor-pointer"
                 >
-                  Gabung
+                  {connecting ? '...' : 'Gabung'}
                 </button>
               </div>
             </div>
